@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><title>MOJI · v1 vs v2</title>
+<link rel="stylesheet" href="css/app.css">
+<style>
+html,body{background:#151515;margin:0;min-height:100%}
+body{background-image:radial-gradient(#262626 1.4px,transparent 1.8px);background-size:26px 26px;display:flex;flex-direction:column;align-items:center;padding:36px 20px;font-family:var(--jp);color:#ccc}
+.row{display:flex;gap:44px;flex-wrap:wrap;justify-content:center}
+.col{width:300px}
+.lab{font-family:'Pix',monospace;font-size:13px;letter-spacing:.14em;color:#7c827a;margin:0 0 6px 6px}
+.lab b{color:#e6e6e6;font-weight:400;font-family:'PixG','Pix',monospace;font-size:20px;margin-right:10px}
+.say{min-height:1.6em;font-family:'Pix','PixJ',var(--zh);font-size:14px;color:#ddd;margin:8px 4px 0}
+.btrow{margin-top:8px}
+.note{max-width:780px;font-size:12.5px;color:#777;line-height:1.7;margin-top:26px;font-family:var(--zh)}
+.mark{position:fixed;right:22px;bottom:16px;font-family:'Term',monospace;font-size:12px;color:#5a5a5a;letter-spacing:.1em}
+</style></head><body>
+<div class="row">
+  <div class="col" id="c1"></div>
+  <div class="col" id="c2"></div>
+  <div class="col" id="c3"></div>
+</div>
+<div class="note"># MOJI 的三个成长阶段，同一套行为。亲密度 Lv4 长成少年期，Lv7 长成成年。按钮：喂骨头 / 玩球 / 状态；点它、拎它、点空地都能玩。</div>
+<div class="mark">MOCKUP · 1:1</div>
+<script type="module">
+import { mountPet } from './js/pet.js';
+const SETS = [['c1', 'v2', 'PUPPY', '幼犬 · Lv1-3', 'puppy'], ['c2', 'v2', 'YOUNG', '少年期 · Lv4-6', 'young'], ['c3', 'v2', 'ADULT', '成年 · Lv7+', 'adult']];
+const LINES = { pet: 'わん！', wake: 'ん…？', held: 'ぶらーん…', nofood: 'ほねが ない…', eat: 'もぐもぐ' };
+for (const [id, set, name, sub, stage] of SETS) {
+  const el = document.getElementById(id);
+  el.innerHTML = `<div class="lab"><b>${name}</b>${sub}</div>
+    <div class="dev"><i class="screw s1"></i><i class="screw s2"></i><i class="screw s3"></i><i class="screw s4"></i>
+      <div class="dev-top"><span class="engr"></span><span class="leds"><i class="led on"></i><i class="led"></i><i class="led"></i></span></div>
+      <div class="lcd-wrap"><canvas class="lcd"></canvas></div></div>
+    <div class="btrow c3 zh"><div class="bt" data-b="feed">[A]<span class="g">喂骨头</span></div><div class="bt" data-b="play">[B]<span class="g">玩球</span></div><div class="bt" data-b="status">[C]<span class="g">状态</span></div></div>
+    <div class="say"></div>`;
+  const sayEl = el.querySelector('.say');
+  const api = await mountPet(el.querySelector('canvas'), { sfx() {}, say: k => { sayEl.textContent = LINES[k] || ''; } }, { set, stage });
+  el.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => api[b.dataset.b]()));
+}
+</script></body></html>
