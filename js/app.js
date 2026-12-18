@@ -39,7 +39,7 @@ function el(a) { return $screen.querySelector(`[data-a="${a}"]`); }
 
 document.addEventListener('keydown', e => {
   if (e.target.matches && e.target.matches('textarea,input')) { if (e.key === 'Escape') e.target.blur(); return; }
-  const k = e.key === ' ' ? 'space' : e.key === 'Enter' ? 'enter' : e.key === 'Escape' ? 'esc' : e.key.toLowerCase();
+  const k = e.key === ' ' ? 'space' : e.key === 'Enter' ? 'enter' : e.key === 'Escape' ? 'esc' : e.key === 'ArrowLeft' ? 'left' : e.key === 'ArrowRight' ? 'right' : e.key.toLowerCase();
   const target = $screen.querySelector(`[data-key~="${k}"]`);
   if (target) { e.preventDefault(); trigger(target); }
 });
@@ -161,26 +161,21 @@ function home() {
     <div class="mt ln g">// today${Z('今日')}</div>
     <div class="ln">new&nbsp;&nbsp;&nbsp;&nbsp;<span class="w">${pad(L.n)}</span><span class="g">/${st.newPerDay}</span>${Z('新词')}</div>
     <div class="ln">review&nbsp;<span class="w">${pad(L.r)}</span><span class="g">/${st.reviewMax}</span>${Z('复习')}${c.overflow > 0 ? ` <span class="g">+${c.overflow}</span><span class="g zh zt"> 顺延到明天</span>` : ''}</div>
-    <div class="ln">triage&nbsp;${c.triageLeft ? `<span class="a">${c.triageLeft}</span>` : '<span class="g">0</span>'}${Z('今日待筛查')}${c.untouched ? ` <span class="g">· ${c.untouched} left</span>${Z('共剩')}` : ''}</div>
     <div class="mt ln g">// 14 days${Z('近 14 天')}</div>
     <div class="ln heat">${heat()}</div>
     ${last.length ? `<div class="mt ln g">// last${Z('最近学的')}</div>${last.map(w => `<div class="ln"><span class="w">${esc(w.w)}</span> <span class="g">${esc(w.r)}</span></div>`).join('')}` : ''}
     </div>
     <div class="menu mt2">
       <div class="mi ln sel" data-a="run" data-key="enter space"><span class="car"></span><span>run today${Z('今日任务')}</span><span class="badge ${todayN ? 'w' : 'g'}">${todayN}</span><span class="sp"></span><span class="key">[↵]</span></div>
-      <div class="mi ln" data-a="tri" data-key="t"><span class="car"></span><span>triage${Z('筛查学过的词')}</span><span class="badge ${c.triageLeft ? 'a' : 'g'}">${c.triageLeft}</span><span class="sp"></span><span class="key">[t]</span></div>
       <div class="mi ln" data-a="slang" data-key="s"><span class="car"></span><span>slang${Z('流行语')}</span><span class="badge g">${DB.slang.length}</span><span class="sp"></span><span class="key">[s]</span></div>
       <div class="mi ln" data-a="moji" data-key="j"><span class="car"></span><span>moji${Z('宠物')}</span><span class="badge pix ${mood().id === 'hungry' ? 'a' : 'g'}">${mood().face}</span><span class="sp"></span><span class="key">[j]</span></div>
-      <div class="mi ln" data-a="mk" data-key="m"><span class="car"></span><span>marked${Z('标注词')}</span><span class="badge g">${Object.keys(S.marks).length}</span><span class="sp"></span><span class="key">[m]</span></div>
-      <div class="mi ln" data-a="col" data-key="c"><span class="car"></span><span>collect${Z('收藏')}</span><span class="badge g">${S.mine.length}</span><span class="sp"></span><span class="key">[c]</span></div>
+      <div class="mi ln" data-a="mk" data-key="m"><span class="car"></span><span>tricky${Z('易错词')}</span><span class="badge g">${Object.keys(S.marks).length}</span><span class="sp"></span><span class="key">[m]</span></div>
     </div>
   </div>
-  <div class="ln motd"><span class="p">&gt;</span> <span id="motd">${todayN ? 'run today' : c.triageLeft ? 'triage' : 'done for today'}</span><span class="cur" id="motd-cur"></span></div>
+  <div class="ln motd"><span class="p">&gt;</span> <span id="motd">${todayN ? 'run today' : 'done for today'}</span><span class="cur" id="motd-cur"></span></div>
   `, {
-    run: () => { const q = buildToday(); q.length ? session(q) : toast('今天的任务完成了'); },
-    tri: () => { const q = buildTriage(); q.length ? triageScreen(q) : toast('没有待筛查的词'); },
+    run: () => { const q = buildToday(); q.length ? todayScreen(q) : toast('今天的任务完成了'); },
     slang: () => slangScreen(),
-    col: () => collectScreen(),
     mk: () => markedScreen(),
     moji: () => mojiScreen(),
     cfg: () => configScreen(),
@@ -190,7 +185,61 @@ function home() {
       document.getElementById('fold').classList.toggle('open', S.settings.homeOpen);
       document.getElementById('fold-s').textContent = S.settings.homeOpen ? '[-]' : '[+]';
     },
-  }, () => { cleanup = motd(todayN ? 'run today' : c.triageLeft ? 'triage' : 'done for today'); });
+  }, () => { cleanup = motd(todayN ? 'run today' : 'done for today'); });
+}
+
+// ---------- today: look over the list first, then study or test ----------
+function todayScreen(q) {
+  const news = q.filter(e => e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const revs = q.filter(e => !e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const row = (w, i) => {
+    const read = w.r && w.r !== w.w ? `<span class="g">${esc(w.r)}</span>` : '';
+    return `<div class="tl ln"><span class="tl-n g">${pad(i + 1)}</span><div class="tl-b">
+      <div><span class="w tl-w">${esc(w.w)}</span> ${read}</div>
+      <div class="tl-zh zh">${esc(w.zh || '')}</div>${w.en ? `<div class="tl-en">${esc(w.en)}</div>` : ''}</div></div>`;
+  };
+  let showRev = false;
+  const draw = () => render(`
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./today</span><span>${q.length}</span></div>
+    <div class="scroll">
+      <div class="mt ln"><span class="p">&gt;</span> ls ./today${Z('今天的单词')}</div>
+      <div class="ln g">new <span class="w">${news.length}</span>${Z('新词')} · review <span class="w">${revs.length}</span>${Z('复习')}</div>
+      ${news.length ? `<div class="mt ln g">// new${Z('新词，先看一遍')}</div>${news.map(([, w], i) => row(w, i)).join('')}` : ''}
+      ${revs.length ? `<div class="mt ln k g" data-a="rev" data-key="r">// review ${showRev ? '[-]' : '[+]'}${Z(showRev ? '收起复习词' : '展开复习词')}</div>${showRev ? revs.map(([, w], i) => row(w, i)).join('') : ''}` : ''}
+      <div style="height:12px"></div>
+    </div>
+    <div class="btrow ${news.length ? 'c2' : ''} zh">
+      ${news.length ? `<div class="bt" data-a="learn" data-key="l">[l] learn<span class="g">逐个学习</span></div>` : ''}
+      <div class="bt main" data-a="test" data-key="enter space">[↵] test<span>开始自测</span></div>
+    </div>
+  `, { quit: home, rev: () => { showRev = !showRev; draw(); }, learn: () => learnScreen(news.map(([, w]) => w), q), test: () => session(q) });
+  draw();
+}
+
+// learn: go through the new words one by one with everything shown, no grading
+function learnScreen(words, q, i = 0) {
+  const w = words[i];
+  if (!w) return todayScreen(q);
+  const ex = (w.ex || []).slice(0, 2), last = i === words.length - 1;
+  render(`
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] list${Z('列表')}</span><span>learn${Z('学习')}</span><span>${pad(i + 1, 3)}/${pad(words.length, 3)}</span></div>
+    <div class="scroll">
+      <div class="word mt" style="font-size:${fit(w.w, 40)}px">${esc(w.w)}</div>
+      <div class="row"><span class="g read">${esc(w.r && w.r !== w.w ? w.r : '')}</span><span class="k cmd" data-a="say" data-key="v">[▶ say]${Z('发音')}</span></div>
+      <div class="zh w mt" style="font-size:18px">${esc(w.zh || '')}</div>
+      ${w.en ? `<div class="tl-en">${esc(w.en)}</div>` : ''}
+      ${ex.map(x => `
+        <div class="mt ln"><span class="p">&gt;</span> cat ex.txt${Z('例句')}</div>
+        <div class="ex ln sel-text">${esc(x.ja)}</div>
+        <div class="g ln ${x.zh ? 'zh' : 'sm'}"># ${esc(x.zh || x.en)}</div>`).join('')}
+      <div style="height:12px"></div>
+    </div>
+    <div class="btrow c2 zh">
+      <div class="bt" data-a="prev" data-key="left h">[←] prev<span class="g">上一个</span></div>
+      <div class="bt main" data-a="next" data-key="right space enter">${last ? '[↵] test<span>开始自测</span>' : '[→] next<span>下一个</span>'}</div>
+    </div>
+    <div class="bar"><i style="width:${Math.round((i + 1) / words.length * 100)}%"></i></div>
+  `, { quit: () => todayScreen(q), say: () => say(w.r || w.w), prev: () => learnScreen(words, q, Math.max(0, i - 1)), next: () => last ? session(q) : learnScreen(words, q, i + 1) });
 }
 
 // ---------- review session ----------
@@ -233,11 +282,9 @@ function session(queue, drill = false) {
         ${w.note ? `<div class="g zh ln">${esc(w.note)}</div>` : ''}
         ${ex.map(x => `
           <div class="mt ln"><span class="p">&gt;</span> cat ex.txt${Z('例句')}</div>
-          <div class="w ln sel-text" style="font-size:16px">${esc(x.ja)}</div>
+          <div class="ex ln sel-text">${esc(x.ja)}</div>
           <div class="g ln ${x.zh ? 'zh' : 'sm'}"># ${esc(x.zh || x.en)}</div>`).join('')}
         ${w.src ? `<div class="mt ln g zh"># src [出处]: ${esc(w.src)}</div>` : ''}
-        <div class="mt ln"><span class="k cmd" data-a="live"><span class="p">&gt;</span> grep ${esc(q)} --live <span class="g">↗</span>${Z('实时搜索')}</span></div>
-        <div class="ln"><span class="k cmd" data-a="x"><span class="p">&gt;</span> grep ${esc(q)} --x <span class="g">↗</span>${Z('在 X 上搜')}</span></div>
         <div style="height:16px"></div>
       </div>
       <div class="btrow c3 zh">
@@ -420,14 +467,14 @@ function slangScreen() {
 }
 
 // ---------- marked words ----------
-function markLabel(k) { return S.marks[k] ? `<span class="a">[*]</span> marked${Z('已标注')}` : `[ ] mark${Z('标注')}`; }
+function markLabel(k) { return S.marks[k] ? `<span class="a">[*]</span> tricky${Z('已加入易错词')}` : `[ ] tricky${Z('加入易错词')}`; }
 function toggleMark(k) {
-  if (S.marks[k]) { delete S.marks[k]; toast('unmarked [已取消标注]'); }
+  if (S.marks[k]) { delete S.marks[k]; toast('removed [已移出易错词]'); }
   else {
     S.marks[k] = Date.now();
     const c = S.cards[k];
     if (c && c.s === 'rev' && c.ivl > 7) { c.ivl = 7; c.due = Math.min(c.due, today() + 7); }
-    toast('marked [已标注 · 至少每周出现]');
+    toast('tricky [已加入易错词 · 至少每周出现]');
   }
   save();
 }
@@ -436,15 +483,15 @@ function markedScreen() {
   const map = { quit: home };
   if (list.length) map.drill = () => session(list.map(([k]) => ({ key: k, isNew: false, fails: 0 })).sort(() => Math.random() - 0.5), true);
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./marked${Z('标注词')}</span><span>${list.length}</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./tricky${Z('易错词')}</span><span>${list.length}</span></div>
     <div class="scroll">
       ${list.length ? `<div class="mt ln"><span class="k cmd" data-a="drill" data-key="enter space"><span class="p">&gt;</span> drill --all${Z('全部过一遍 · 不影响复习计划')}</span></div>` : ''}
-      <div class="mt ln"><span class="p">&gt;</span> ls ./marked</div><div class="rule"></div>
+      <div class="mt ln"><span class="p">&gt;</span> ls ./tricky</div><div class="rule"></div>
       ${list.length ? list.map(([k, w]) => `
         <div class="sl ln">
           <div class="row"><span><span class="w">${esc(w.w || w.ja)}</span> <span class="g">${esc(w.r || '')}</span></span><span class="k cmd" data-a="u-${k}">[x]${Z('取消')}</span></div>
           <div class="g zh">${esc(w.zh || w.note || '')}</div>
-        </div>`).join('') : `<div class="g zh ln"># 还没有标注词。背词时在背面点 [ ] mark，难记或重要的词会至少每周出现一次，并集中在这里。</div>`}
+        </div>`).join('') : `<div class="g zh ln"># 还没有易错词。背词时在背面点 [ ] tricky，容易错的词会至少每周出现一次，并集中在这里。</div>`}
       <div style="height:20px"></div>
     </div>
   `, { ...map, ...Object.fromEntries(list.map(([k]) => ['u-' + k, () => { toggleMark(k); markedScreen(); }])) });

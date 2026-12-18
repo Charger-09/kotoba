@@ -34,7 +34,7 @@ body{
 
 .g{color:var(--dim)}.a,.p{color:var(--acc)}.inv{background:var(--fg);color:var(--bg)}.w{color:var(--hi)}
 .zh{font-family:var(--zh)}
-.sm{font-size:12.5px}
+.sm{font-size:13px}
 .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .sp{flex:1}
 .rule{border-top:1px solid var(--line);margin:8px 0}
@@ -86,7 +86,7 @@ body{
 .cmd{display:inline-block;padding:2px 6px;margin:0 -6px}
 
 /* top bar */
-.top{display:flex;justify-content:space-between;color:var(--dim);font-size:12.5px;min-height:26px;align-items:center}
+.top{display:flex;justify-content:space-between;color:#8c8c8c;font-size:13px;min-height:26px;align-items:center;-webkit-font-smoothing:antialiased}
 .top .k{padding:4px 8px;margin:-4px -8px}
 
 /* card */
@@ -255,3 +255,14 @@ canvas.lcd{display:block;width:100%;aspect-ratio:120/76;border-radius:3px;touch-
 .dev-keys{padding:18px 18px 2px}
 .dk i{box-shadow:0 2px 0 #121312,0 3px 6px rgba(0,0,0,.28),inset 0 1px 1px rgba(255,255,255,.12),inset 0 -1px 2px rgba(0,0,0,.25)}
 .dk:active i,.dk.on i{transform:translateY(2px);box-shadow:0 0 0 #121312,0 1px 3px rgba(0,0,0,.25),inset 0 1px 1px rgba(255,255,255,.08),inset 0 -1px 2px rgba(0,0,0,.3)}
+/* card back: example sentences one step quieter than the meaning */
+.ex{font-size:16px;color:#b4b4b4}
+.ex + .g{color:#626262}
+/* today list */
+.tl{display:flex;gap:12px;padding:9px 0;border-bottom:1px solid #1e1e1e}
+.tl-n{width:1.6em;flex:none;font-size:12px;padding-top:4px}
+.tl-b{flex:1;min-width:0}
+.tl-w{font-size:19px}
+.tl-zh{color:#c8c8c8;font-size:14.5px;margin-top:2px}
+.tl-en{color:#5c5c5c;font-size:12px;margin-top:1px}
+.btrow.c2{grid-template-columns:1fr 1fr}
