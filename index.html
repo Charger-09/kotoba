@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" href="fonts/term.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/jp.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=0.7.0">
+<link rel="stylesheet" href="css/app.css?v=0.7.1">
 <title>kotoba</title>
 <script>if (new URLSearchParams(location.search).has('frame')) document.documentElement.classList.add('framed');</script>
 </head>
@@ -38,10 +38,12 @@
     var W = Math.min(screen.width, screen.height), H = Math.max(screen.width, screen.height), portrait = innerHeight >= innerWidth;
     var known = IPHONE[W + 'x' + H], used = 'env';
     if (standalone && portrait && known) {
-      if (top === 0) { r.style.setProperty('--sat', known[0] + 'px'); used = 'table'; }
-      if (bot === 0 && known[1]) r.style.setProperty('--sab', known[1] + 'px');
-      // the view is drawn under the status bar but may report a shorter height: fill the real screen
-      if (innerHeight < H - 2) { r.style.setProperty('--app-h', H + 'px'); r.classList.add('fullh'); } else r.classList.remove('fullh');
+      // iOS 26 also blurs the strip just under the status bar (scroll-edge effect): keep the first line below it
+      if (top === 0) { r.style.setProperty('--sat', (known[0] + 26) + 'px'); used = 'table'; }
+      // when the view stops short of the screen bottom it already ends above the home indicator: no bottom inset.
+      // never stretch past innerHeight — anything below it is cut off (seen on iPhone 16, iOS 26)
+      var short = innerHeight < H - 2;
+      if (bot === 0 && known[1]) r.style.setProperty('--sab', (short ? 0 : known[1]) + 'px');
     }
     window.__insets = { screen: W + 'x' + H, view: innerWidth + 'x' + innerHeight, envTop: top, envBottom: bot, standalone: !!standalone, used: used };
   }

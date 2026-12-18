@@ -28,7 +28,6 @@ body{
   padding:calc(var(--sat) + 10px) var(--pad) calc(var(--sab) + 12px);
   max-width:520px;margin:0 auto;
 }
-html.fullh #app{bottom:auto;height:var(--app-h)}
 #screen{flex:1;display:flex;flex-direction:column;min-height:0}
 .scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;min-height:0;margin:0 calc(-1 * var(--pad));padding:0 var(--pad)}
 .scroll::-webkit-scrollbar{display:none}

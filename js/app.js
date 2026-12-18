@@ -4,7 +4,7 @@ import { AiView } from './ai.js';
 import { DB, loadData, item, counts, buildToday, buildTriage, grade, triage, addToDeck, streak, vocabPct, plan, examDates, isTricky, isAutoTricky, trickyKeys, known, nextFresh } from './srs.js';
 import { on, trigger, type, decode, printIn, toast, feedback, click, haptic, play, loadSfx, sfxChoice, SFX_DEFAULT } from './fx.js';
 
-const VERSION = 'v0.7.0';   // set by tools/deploy.ps1 on every release
+const VERSION = 'v0.7.1';   // set by tools/deploy.ps1 on every release
 const $screen = document.getElementById('screen');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n, w = 2) => String(n).padStart(w, '0');
