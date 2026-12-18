@@ -168,7 +168,7 @@ function home() {
     <div class="menu mt2">
       <div class="mi ln sel" data-a="run" data-key="enter space"><span class="car"></span><span>run today${Z('今日任务')}</span><span class="badge ${todayN ? 'w' : 'g'}">${todayN}</span><span class="sp"></span><span class="key">[↵]</span></div>
       <div class="mi ln" data-a="slang" data-key="s"><span class="car"></span><span>slang${Z('流行语')}</span><span class="badge g">${DB.slang.length}</span><span class="sp"></span><span class="key">[s]</span></div>
-      <div class="mi ln" data-a="moji" data-key="j"><span class="car"></span><span>moji${Z('宠物')}</span><span class="badge pix ${mood().id === 'hungry' ? 'a' : 'g'}">${mood().face}</span><span class="sp"></span><span class="key">[j]</span></div>
+      <div class="mi ln" data-a="moji" data-key="j"><span class="car"></span><span>moji${Z('宠物')}</span><span class="mp-track"><span class="mp" id="mp"><span class="mp-f"> (･ω･) </span><span class="mp-z">z</span></span></span><span class="key">[j]</span></div>
       <div class="mi ln" data-a="mk" data-key="m"><span class="car"></span><span>tricky${Z('易错词')}</span><span class="badge g">${Object.keys(S.marks).length}</span><span class="sp"></span><span class="key">[m]</span></div>
     </div>
   </div>
@@ -185,7 +185,62 @@ function home() {
       document.getElementById('fold').classList.toggle('open', S.settings.homeOpen);
       document.getElementById('fold-s').textContent = S.settings.homeOpen ? '[-]' : '[+]';
     },
-  }, () => { cleanup = motd(todayN ? 'run today' : 'done for today'); });
+  }, () => { const a = motd(todayN ? 'run today' : 'done for today'), b = homePet(document.getElementById('mp')); cleanup = () => { a && a(); b(); }; });
+}
+
+// ---------- the little pet on the home menu: a kaomoji that lives in the moji row ----------
+// Every face is drawn in one font (DotGothic) from the same parts: ( eye mouth eye ), so it never
+// changes size. It sits in a fixed-width box, centred, and moves only by sliding that box.
+// Most of the time it rests; now and then it strolls a short way, looks around or waves.
+// every face = [left arm][ ( eye ω eye ) ][right arm], all half-width parts, so the brackets never move
+const FACE = {
+  rest: ' (･ω･) ', blink: ' (-ω-) ', happy: ' (^ω^) ', hungry: ' (;ω;) ', sleep: ' (-ω-) ',
+  walkR: [' (･ω･)/', ' (･ω･) '], walkL: ['\\(･ω･) ', ' (･ω･) '],
+  look: [' (･ω･)?', ' (･ω･) '], wave: [' (･ω･)ﾉ', ' (･ω･)/'],
+};
+function homePet(el) {
+  if (!el) return () => {};
+  const track = el.parentElement, face = el.firstElementChild, zz = el.lastElementChild, m = mood();
+  const SPEED = 9;                                   // px per second: a stroll, not a dash
+  let x = 0, st = 'rest', t = 0, until = 3, target = 0, blinkAt = 2.5, last = performance.now(), raf = 0, clock = 0;
+  const maxX = () => Math.max(0, track.clientWidth - el.offsetWidth);
+  x = 0;                                            // starts right after "moji [宠物]"
+  function next() {
+    t = 0;
+    if (m.id === 'sleepy') { st = 'sleep'; until = 9; return; }
+    const r = Math.random(), hungry = m.id === 'hungry';
+    if (r < (hungry ? .55 : .35)) { st = 'rest'; until = 1.5 + Math.random() * 2; return; }
+    if (r < (hungry ? .85 : .75)) {
+      const span = maxX(), dist = span * (.2 + Math.random() * .25) * (Math.random() < .5 ? -1 : 1);
+      target = Math.max(0, Math.min(span, x + (x + dist < 0 || x + dist > span ? -dist : dist)));
+      st = 'walk'; until = 30; return;
+    }
+    if (r < .88) { st = 'look'; until = 2.1; return; }
+    if (r < .96 || hungry) { st = 'wave'; until = 1.8; return; }
+    st = 'happy'; until = 1.6;
+  }
+  function tick(now) {
+    const dt = Math.min(.1, (now - last) / 1000); last = now; t += dt; clock += dt;
+    let f = m.id === 'hungry' ? FACE.hungry : FACE.rest, y = 0;
+    if (st === 'walk') {
+      const d = target - x, stepPx = SPEED * dt;
+      f = (d > 0 ? FACE.walkR : FACE.walkL)[Math.floor(clock * 2.5) % 2];
+      if (Math.abs(d) <= stepPx) { x = target; next(); } else x += Math.sign(d) * stepPx;
+      y = Math.floor(clock * 2.5) % 2 ? -1 : 0;          // a small step bob
+    } else if (st === 'look') f = FACE.look[Math.floor(t / .7) % 2];
+    else if (st === 'wave') f = FACE.wave[Math.floor(t / .35) % 2];
+    else if (st === 'happy') { f = FACE.happy; y = -Math.round(Math.abs(Math.sin(t * 6)) * 2); }
+    else if (st === 'sleep') f = FACE.sleep;
+    else if (clock > blinkAt) { f = FACE.blink; if (clock > blinkAt + .15) blinkAt = clock + 3 + Math.random() * 3; }
+    if (face.textContent !== f) face.textContent = f;
+    zz.style.opacity = st === 'sleep' ? 1 : 0;
+    el.style.transform = `translate(${Math.round(x)}px,${y}px)`;
+    if (st !== 'walk' && t > until) next();
+    raf = requestAnimationFrame(tick);
+  }
+  next(); if (st === 'rest') until = 1;             // the home screen is seen briefly: start doing something soon
+  raf = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(raf);
 }
 
 // ---------- today: look over the list first, then study or test ----------

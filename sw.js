@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION whenever any file changes so phones pick up the update.
-const VERSION = 'kotoba-0.6.1';
+const VERSION = 'kotoba-0.6.2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/fx.js', 'js/srs.js', 'js/store.js', 'js/pet.js', 'js/ai.js',

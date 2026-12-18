@@ -266,3 +266,9 @@ canvas.lcd{display:block;width:100%;aspect-ratio:120/76;border-radius:3px;touch-
 .tl-zh{color:#c8c8c8;font-size:14.5px;margin-top:2px}
 .tl-en{color:#5c5c5c;font-size:12px;margin-top:1px}
 .btrow.c2{grid-template-columns:1fr 1fr}
+/* home: the kaomoji pet in the moji row — one font, fixed box, on the text baseline */
+.mp-track{flex:1;min-width:0;margin:0 .6em 0 .25em;white-space:nowrap}
+.mp{display:inline-block;position:relative;top:2px;white-space:pre;font-family:'PixJ',monospace;font-size:15px;color:var(--acc);will-change:transform}
+.mp-z{position:absolute;right:-.2em;top:-.6em;font-size:11px;opacity:0;transition:opacity .6s;animation:mpz 2.4s ease-in-out infinite}
+@keyframes mpz{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+.mi.on .mp,.mi.pick .mp{color:var(--bg)}
