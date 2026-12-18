@@ -13,13 +13,41 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preload" href="fonts/term.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/jp.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=0.6.2">
+<link rel="stylesheet" href="css/app.css?v=0.7.0">
 <title>kotoba</title>
 <script>if (new URLSearchParams(location.search).has('frame')) document.documentElement.classList.add('framed');</script>
 </head>
 <body>
 <div id="app"><div id="screen"></div></div>
 <div id="toast"><span></span></div>
+<script>
+// iOS 26 home-screen apps can report env(safe-area-inset-top) as 0 and a viewport shorter than the screen
+// (webkit.org/b/301994, /b/254868). Measure; if the system says 0, use the real insets of the phone model.
+(function () {
+  var r = document.documentElement;
+  if (r.classList.contains('framed')) return;
+  // portrait CSS size -> [top, bottom] safe area in a home-screen app
+  var IPHONE = { '375x667': [20, 0], '414x736': [20, 0], '375x812': [44, 34], '414x896': [48, 34], '390x844': [47, 34],
+    '428x926': [47, 34], '393x852': [59, 34], '430x932': [59, 34], '402x874': [62, 34], '440x956': [62, 34], '420x912': [62, 34] };
+  function fit() {
+    var p = document.createElement('div');
+    p.style.cssText = 'position:fixed;left:0;top:0;width:1px;visibility:hidden;height:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+    document.body.appendChild(p);
+    var top = p.offsetHeight, bot = parseFloat(getComputedStyle(p).paddingBottom) || 0; p.remove();
+    var standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    var W = Math.min(screen.width, screen.height), H = Math.max(screen.width, screen.height), portrait = innerHeight >= innerWidth;
+    var known = IPHONE[W + 'x' + H], used = 'env';
+    if (standalone && portrait && known) {
+      if (top === 0) { r.style.setProperty('--sat', known[0] + 'px'); used = 'table'; }
+      if (bot === 0 && known[1]) r.style.setProperty('--sab', known[1] + 'px');
+      // the view is drawn under the status bar but may report a shorter height: fill the real screen
+      if (innerHeight < H - 2) { r.style.setProperty('--app-h', H + 'px'); r.classList.add('fullh'); } else r.classList.remove('fullh');
+    }
+    window.__insets = { screen: W + 'x' + H, view: innerWidth + 'x' + innerHeight, envTop: top, envBottom: bot, standalone: !!standalone, used: used };
+  }
+  fit(); addEventListener('resize', fit); addEventListener('orientationchange', function () { setTimeout(fit, 300); });
+})();
+</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

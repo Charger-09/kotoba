@@ -8,7 +8,9 @@ const DEFAULTS = {
   mine: [],
   marks: {},          // key -> time marked (hard / important words)
   prog: null,         // {d: day, base: vocab % at the start of the day}           // collected sentences {id, ja, note, t}
-  settings: { newPerDay: 15, reviewMax: 80, triagePerDay: 120, sound: true, haptic: true, showZh: true, homeOpen: false },
+  trickyOff: {},      // auto-tricky words the user took off the list
+  sess: null,         // {d, done, ok}: today's progress, so a session can continue where it stopped
+  settings: { newPerDay: 15, reviewMax: 80, triagePerDay: 120, sound: true, haptic: true, showZh: true, homeOpen: false, exam: null, ui: 'classic' },
   created: Date.now(),
 };
 

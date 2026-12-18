@@ -190,7 +190,8 @@ export async function mountPet(cv, ui, opt = {}) {
     if (s === 'held') return V2 ? 'held' + (Math.floor(clock * 5) % NH) : 'held' + [0, 1, 0, 2][Math.floor(clock * 3.2) % 4];
     if (s === 'fall') return 'held0';
     if (s === 'eat') return V2 ? 'eat' + (Math.floor(dog.t * 5) % NE) : dog.t < .25 ? 'bend' : 'eat' + (Math.floor(dog.t * 5) % 2);
-    if (s === 'sniff') return V2 ? 'sniff' + (Math.floor(dog.t * 3) % 2) : dog.t < .3 || dog.t > dog.until - .3 ? 'bend' : 'eat' + (Math.floor(dog.t * 2) % 2);
+    // v2: the generated head-down frames looked split in half; stand sideways and wag instead
+    if (s === 'sniff') return V2 ? (sp.wag0 ? 'wag' + (Math.floor(dog.t * 3) % 2) : 'side') : dog.t < .3 || dog.t > dog.until - .3 ? 'bend' : 'eat' + (Math.floor(dog.t * 2) % 2);
     if (s === 'sleep') return 'sleep' + (Math.floor(clock / 1.1) % 2);
     if (s === 'jump') return 'jump' + Math.min(4, Math.floor(dog.t * 9));
     if (s === 'look') return 'look';

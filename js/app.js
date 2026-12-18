@@ -1,10 +1,10 @@
 import { S, save, today, dayLog, exportData, importData } from './store.js';
 import { mountPet, petRecord, activeSpecies, SPECIES } from './pet.js';
 import { AiView } from './ai.js';
-import { DB, loadData, item, counts, buildToday, buildTriage, grade, triage, addToDeck, streak, vocabPct } from './srs.js';
+import { DB, loadData, item, counts, buildToday, buildTriage, grade, triage, addToDeck, streak, vocabPct, plan, examDates, isTricky, isAutoTricky, trickyKeys, known, nextFresh } from './srs.js';
 import { on, trigger, type, decode, printIn, toast, feedback, click, haptic, play, loadSfx, sfxChoice, SFX_DEFAULT } from './fx.js';
 
-const VERSION = 'v0.1';
+const VERSION = 'v0.7.0';   // set by tools/deploy.ps1 on every release
 const $screen = document.getElementById('screen');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -73,6 +73,13 @@ function heat() {
   }
   return s;
 }
+// labels: english first, then the chinese in dim brackets — "run today [今日任务]". [z] shows or hides the chinese.
+const CLEAN = () => false;
+function L(en, zh) { return `${en}${Z(zh)}`; }
+function T(en, zh) { return `${en} [${zh}]`; }       // plain text (toasts strip the brackets when chinese is off)
+// a chinese label in terminal brackets: [今日任务] — dim brackets, bright text (english stays bare, like a command)
+function B(en, zh) { return L(en, zh); }
+
 function lastWords() {
   return Object.entries(S.cards).filter(([k, c]) => c.s === 'rev' && k.startsWith('n2:'))
     .sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 2)
@@ -88,6 +95,11 @@ const MOTD = [
   'today you, tomorrow N2', 'zzz... oh, you are here!', 'remember to breathe', 'kanji 1 : you 2',
   'slow is fine. stop is not.', 'you vs. yesterday you', 'forgot it? retry. no shame.', 'がんばって!',
   'hello world. こんにちは世界.', 'keep going, you are close', 'words are tiny keys', 'nice streak. keep it.',
+  // dajare: short japanese puns
+  'ふとんが ふっとんだ [被子飞走了]', 'アルミ缶の 上にある みかん [铝罐上的橘子]', 'イクラは いくら？ [鲑鱼子多少钱？]',
+  '内容が ないよう [没有内容]', '電話に でんわ [不接电话]', 'カエルが かえる [青蛙回家]', 'パンダの パンだ [熊猫的面包]',
+  'トイレに 行っといれ [快去厕所]', 'ダジャレを 言うのは 誰じゃ [谁在讲冷笑话]', 'コーディネートは こうでねえと [搭配就得这样]',
+  '猫が 寝転んだ [猫躺下了]', 'レモンの いれもん [装柠檬的容器]',
 ];
 function motdLines(status) {
   const h = new Date().getHours();
@@ -134,7 +146,7 @@ function motd(status) {
 }
 
 function home() {
-  const c = counts(), L = dayLog(), st = S.settings;
+  const c = counts(), D = dayLog(), st = S.settings;
   const dt = new Date(); const date = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
   const todayN = c.reviewLeft + c.newLeft;
   const last = lastWords();
@@ -143,33 +155,35 @@ function home() {
   const gain = pct - S.prog.base;
   const N = 24, f = Math.round(pct / 100 * N);
   const bar = `<span class="a">${'▓'.repeat(f)}</span><span class="g">${'░'.repeat(N - f)}</span>`;
+  const P = plan();
+  const zh = S.settings.showZh;
+  const planLine = P.onTrack
+    ? `<span class="a">✓</span> ${zh ? `<span class="zh">每天 ${P.per} 个，${P.finish.slice(5)} 学完，留 ${P.spare} 天复习</span>` : `on track · done ${P.finish.slice(5)} · ${P.spare}d to review`}`
+    : `<span class="w">!</span> ${zh ? `<span class="zh">每天 ${P.per} 个来不及，至少要 ${P.need} 个</span>` : `behind · need ${P.need}/day`}`;
+  const tk = trickyKeys().length;
   render(`
-  <div class="top ln"><span>kotoba ${VERSION} · ${date.slice(5)}</span><span><span class="k" data-a="zh" data-key="z" data-sfx="toggle">[z] zh:${S.settings.showZh ? '<span class="a">on</span>' : 'off'}</span>&nbsp;&nbsp;<span class="k" data-a="cfg" data-key="o">[o] config${Z('设置')}</span></span></div>
+  <div class="top ln"><span>kotoba ${VERSION} · ${date.slice(5)}</span><span><span class="k" data-a="zh" data-key="z" data-sfx="toggle">[z] zh:${zh ? '<span class="a">on</span>' : 'off'}</span>&nbsp;&nbsp;<span class="k" data-a="cfg" data-key="o">[o] ${B('config', '设置')}</span></span></div>
   <div class="scroll">
     <div class="mt">
       <div class="ln"><span class="g">-</span> load n2.db <span class="g">....</span> ok${Z('载入词库')}</div>
       <div class="ln"><span class="g">-</span> words <span class="w">${DB.n2.length}</span>${Z('总词数')}</div>
       <div class="ln"><span class="g">-</span> seen <span class="w">${c.seen}</span>${Z('已学')} <span class="g">·</span> mature <span class="w">${c.mature}</span>${Z('熟练')}</div>
       <div class="ln"><span class="g">-</span> streak <span class="w">${streak()}d</span>${Z('连续天数')}</div>
+      <div class="ln"><span class="g">-</span> n2 <span class="a">${P.days}</span> days left${Z(`N2 还有 ${P.days} 天`)}</div>
     </div>
-    <div class="mt ln k fold-h" data-a="fold" data-key="i" data-sfx="toggle"><span class="g" id="fold-s">${S.settings.homeOpen ? '[-]' : '[+]'}</span> status${Z('状态')} <span class="g">·</span> n2 <span class="w">${pct.toFixed(1)}%</span> <span class="g">·</span> new <span class="w">${L.n}</span><span class="g">/${st.newPerDay}</span> <span class="g">·</span> rev <span class="w">${L.r}</span><span class="g">/${st.reviewMax}</span></div>
+    <div class="mt ln k fold-h" data-a="fold" data-key="i" data-sfx="toggle"><span class="g" id="fold-s">${S.settings.homeOpen ? '[-]' : '[+]'}</span> ${L('status', '状态')} <span class="g">·</span> n2 <span class="w">${pct.toFixed(1)}%</span> <span class="g">·</span> new <span class="w">${D.n}</span><span class="g">/${st.newPerDay}</span> <span class="g">·</span> rev <span class="w">${D.r}</span><span class="g">/${st.reviewMax}</span><span class="fold-tip" id="fold-a">${S.settings.homeOpen ? '▴' : '▾'}</span></div>
     <div class="fold${S.settings.homeOpen ? ' open' : ''}" id="fold">
-    <div class="ln g">// jlpt n2${Z('N2 进度')}</div>
-    <div class="ln">${bar} <span class="w">${pct.toFixed(1)}%</span></div>
-    <div class="ln">vocab <span class="w">${pct.toFixed(1)}%</span>${Z('词汇')} <span class="g">·</span> today <span class="${gain >= 0.05 ? 'a' : 'g'}">${gain >= 0.05 ? '+' : ''}${(Math.round(gain * 10) / 10 || 0).toFixed(1)}</span>${Z('今日')}</div>
-    <div class="ln g">grammar · reading · listening --${Z('语法/读解/听解 待开放')}</div>
-    <div class="mt ln g">// today${Z('今日')}</div>
-    <div class="ln">new&nbsp;&nbsp;&nbsp;&nbsp;<span class="w">${pad(L.n)}</span><span class="g">/${st.newPerDay}</span>${Z('新词')}</div>
-    <div class="ln">review&nbsp;<span class="w">${pad(L.r)}</span><span class="g">/${st.reviewMax}</span>${Z('复习')}${c.overflow > 0 ? ` <span class="g">+${c.overflow}</span><span class="g zh zt"> 顺延到明天</span>` : ''}</div>
-    <div class="mt ln g">// 14 days${Z('近 14 天')}</div>
-    <div class="ln heat">${heat()}</div>
-    ${last.length ? `<div class="mt ln g">// last${Z('最近学的')}</div>${last.map(w => `<div class="ln"><span class="w">${esc(w.w)}</span> <span class="g">${esc(w.r)}</span></div>`).join('')}` : ''}
+    ${P.onTrack ? `
+    <div class="ln">done in <span class="w">${P.toFinish}d</span> <span class="g">· ${P.finish.slice(5)}</span>${Z(`还要 ${P.toFinish} 天学完`)}</div>
+    <div class="ln">then <span class="a">${P.spare}d</span> to review${Z(`之后 ${P.spare} 天用来复习`)}</div>` : `
+    <div class="ln"><span class="w">${P.toFinish}d</span> at ${P.per}/day · too late${Z(`按每天 ${P.per} 个考前学不完`)}</div>
+    <div class="ln">try <span class="a">${Math.ceil(P.need / 5) * 5}/day</span>${Z(`建议每天 ${Math.ceil(P.need / 5) * 5} 个`)}</div>`}
     </div>
     <div class="menu mt2">
-      <div class="mi ln sel" data-a="run" data-key="enter space"><span class="car"></span><span>run today${Z('今日任务')}</span><span class="badge ${todayN ? 'w' : 'g'}">${todayN}</span><span class="sp"></span><span class="key">[↵]</span></div>
-      <div class="mi ln" data-a="slang" data-key="s"><span class="car"></span><span>slang${Z('流行语')}</span><span class="badge g">${DB.slang.length}</span><span class="sp"></span><span class="key">[s]</span></div>
-      <div class="mi ln" data-a="moji" data-key="j"><span class="car"></span><span>moji${Z('宠物')}</span><span class="mp-track"><span class="mp" id="mp"><span class="mp-f"> (･ω･) </span><span class="mp-z">z</span></span></span><span class="key">[j]</span></div>
-      <div class="mi ln" data-a="mk" data-key="m"><span class="car"></span><span>tricky${Z('易错词')}</span><span class="badge g">${Object.keys(S.marks).length}</span><span class="sp"></span><span class="key">[m]</span></div>
+      <div class="mi ln sel" data-a="run" data-key="enter space"><span class="car"></span><span>${B('run today', '今日任务')}</span><span class="badge ${todayN ? 'w' : 'g'}">${todayN}</span><span class="sp"></span><span class="key">[↵]</span></div>
+      <div class="mi ln" data-a="slang" data-key="s"><span class="car"></span><span>${B('slang', '流行语')}</span><span class="badge g">${DB.slang.length}</span><span class="sp"></span><span class="key">[s]</span></div>
+      <div class="mi ln" data-a="moji" data-key="j"><span class="car"></span><span>${B('moji', '宠物')}</span><span class="mp-track"><span class="mp" id="mp"><span class="mp-f"> (･ω･) </span><span class="mp-z">z</span></span></span><span class="key">[j]</span></div>
+      <div class="mi ln" data-a="mk" data-key="m"><span class="car"></span><span>${B('tricky', '易错词')}</span><span class="badge ${tk ? 'w' : 'g'}">${tk}</span><span class="sp"></span><span class="key">[m]</span></div>
     </div>
   </div>
   <div class="ln motd"><span class="p">&gt;</span> <span id="motd">${todayN ? 'run today' : 'done for today'}</span><span class="cur" id="motd-cur"></span></div>
@@ -179,11 +193,13 @@ function home() {
     mk: () => markedScreen(),
     moji: () => mojiScreen(),
     cfg: () => configScreen(),
+    log: () => logScreen(),
     zh: () => { S.settings.showZh = !S.settings.showZh; save(); applyZh(); home(); },
     fold: () => {
       S.settings.homeOpen = !S.settings.homeOpen; save();
       document.getElementById('fold').classList.toggle('open', S.settings.homeOpen);
       document.getElementById('fold-s').textContent = S.settings.homeOpen ? '[-]' : '[+]';
+      document.getElementById('fold-a').textContent = S.settings.homeOpen ? '▴' : '▾';
     },
   }, () => { const a = motd(todayN ? 'run today' : 'done for today'), b = homePet(document.getElementById('mp')); cleanup = () => { a && a(); b(); }; });
 }
@@ -245,8 +261,10 @@ function homePet(el) {
 
 // ---------- today: look over the list first, then study or test ----------
 function todayScreen(q) {
-  const news = q.filter(e => e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
-  const revs = q.filter(e => !e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const clean = CLEAN();
+  const news = () => q.filter(e => e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const revs = () => q.filter(e => !e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const sess = S.sess && S.sess.d === today() && S.sess.done ? S.sess : null;
   const row = (w, i) => {
     const read = w.r && w.r !== w.w ? `<span class="g">${esc(w.r)}</span>` : '';
     return `<div class="tl ln"><span class="tl-n g">${pad(i + 1)}</span><div class="tl-b">
@@ -254,72 +272,113 @@ function todayScreen(q) {
       <div class="tl-zh zh">${esc(w.zh || '')}</div>${w.en ? `<div class="tl-en">${esc(w.en)}</div>` : ''}</div></div>`;
   };
   let showRev = false;
-  const draw = () => render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./today</span><span>${q.length}</span></div>
+  const draw = () => {
+    const N = news(), R = revs();
+    render(`
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span class="${clean ? 'zh' : ''}">${clean ? '今天' : './today'}</span><span>${q.length}</span></div>
     <div class="scroll">
-      <div class="mt ln"><span class="p">&gt;</span> ls ./today${Z('今天的单词')}</div>
-      <div class="ln g">new <span class="w">${news.length}</span>${Z('新词')} · review <span class="w">${revs.length}</span>${Z('复习')}</div>
-      ${news.length ? `<div class="mt ln g">// new${Z('新词，先看一遍')}</div>${news.map(([, w], i) => row(w, i)).join('')}` : ''}
-      ${revs.length ? `<div class="mt ln k g" data-a="rev" data-key="r">// review ${showRev ? '[-]' : '[+]'}${Z(showRev ? '收起复习词' : '展开复习词')}</div>${showRev ? revs.map(([, w], i) => row(w, i)).join('') : ''}` : ''}
+      ${clean ? '' : `<div class="mt ln"><span class="p">&gt;</span> ${L('ls ./today', '今天的单词')}</div>`}
+      <div class="${clean ? 'mt zh ' : ''}ln g">${L('new', '新词')} <span class="w">${N.length}</span> · ${L('review', '复习')} <span class="w">${R.length}</span>${sess ? ` · <span class="a">${clean ? `<span class="zh">已完成 ${sess.done}，接着上次</span>` : `resume · ${sess.done} done`}</span>${Z(`接着上次，已完成 ${sess.done}`)}` : ''}</div>
+      ${N.length ? `<div class="mt ln g">// ${L('new', '新词，先看一遍')}</div>${N.map(([, w], i) => row(w, i)).join('')}` : ''}
+      ${R.length ? `<div class="mt ln k g" data-a="rev" data-key="r">// ${L('review', '复习词')} ${showRev ? '[-]' : '[+]'}</div>${showRev ? R.map(([, w], i) => row(w, i)).join('') : ''}` : ''}
       <div style="height:12px"></div>
     </div>
-    <div class="btrow ${news.length ? 'c2' : ''} zh">
-      ${news.length ? `<div class="bt" data-a="learn" data-key="l">[l] learn<span class="g">逐个学习</span></div>` : ''}
-      <div class="bt main" data-a="test" data-key="enter space">[↵] test<span>开始自测</span></div>
+    <div class="btrow ${N.length ? 'c2' : ''} zh">
+      ${N.length ? `<div class="bt" data-a="learn" data-key="l">[l] ${clean ? '<span>逐个学习</span>' : 'learn<span class="g">逐个学习</span>'}</div>` : ''}
+      <div class="bt main" data-a="test" data-key="enter space">[↵] ${clean ? '<span>开始自测</span>' : `${sess ? 'resume' : 'test'}<span>${sess ? '继续自测' : '开始自测'}</span>`}</div>
     </div>
-  `, { quit: home, rev: () => { showRev = !showRev; draw(); }, learn: () => learnScreen(news.map(([, w]) => w), q), test: () => session(q) });
+  `, { quit: home, rev: () => { showRev = !showRev; draw(); }, learn: () => learnScreen(q, 0), test: () => session(q) });
+  };
   draw();
 }
 
 // learn: go through the new words one by one with everything shown, no grading
-function learnScreen(words, q, i = 0) {
-  const w = words[i];
-  if (!w) return todayScreen(q);
+function learnScreen(q, i = 0) {
+  const words = q.filter(e => e.isNew).map(e => [e, item(e.key)]).filter(([, w]) => w);
+  const cur = words[i];
+  if (!cur) return todayScreen(q);
+  const [e, w] = cur, clean = CLEAN();
   const ex = (w.ex || []).slice(0, 2), last = i === words.length - 1;
+  const skip = () => {                               // already know it: take it out, bring in the next fresh word
+    known(e.key);
+    const at = q.indexOf(e); q.splice(at, 1);
+    const nk = nextFresh(new Set(q.map(x => x.key)));
+    if (nk) q.push({ key: nk, isNew: true, fails: 0 });
+    feedback('ok'); toast(T('known · skipped', '已掌握，换下一个'));
+    learnScreen(q, Math.min(i, q.filter(x => x.isNew).length - 1));
+  };
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] list${Z('列表')}</span><span>learn${Z('学习')}</span><span>${pad(i + 1, 3)}/${pad(words.length, 3)}</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('list', '列表')}</span><span>${L('learn', '学习')}</span><span>${pad(i + 1, 3)}/${pad(words.length, 3)}</span></div>
     <div class="scroll">
       <div class="word mt" style="font-size:${fit(w.w, 40)}px">${esc(w.w)}</div>
-      <div class="row"><span class="g read">${esc(w.r && w.r !== w.w ? w.r : '')}</span><span class="k cmd" data-a="say" data-key="v">[▶ say]${Z('发音')}</span></div>
+      <div class="row"><span class="g read">${esc(w.r && w.r !== w.w ? w.r : '')}</span><span><span class="k cmd" data-a="known" data-key="k">[k] ${L('know it', '已会')}</span>&nbsp;&nbsp;<span class="k cmd" data-a="say" data-key="v">[▶ say]${Z('发音')}</span></span></div>
       <div class="zh w mt" style="font-size:18px">${esc(w.zh || '')}</div>
       ${w.en ? `<div class="tl-en">${esc(w.en)}</div>` : ''}
       ${ex.map(x => `
-        <div class="mt ln"><span class="p">&gt;</span> cat ex.txt${Z('例句')}</div>
+        <div class="mt ln">${clean ? '<span class="g zh">例句</span>' : `<span class="p">&gt;</span> ${L('cat ex.txt', '例句')}`}</div>
         <div class="ex ln sel-text">${esc(x.ja)}</div>
-        <div class="g ln ${x.zh ? 'zh' : 'sm'}"># ${esc(x.zh || x.en)}</div>`).join('')}
+        <div class="g ln ${x.zh ? 'zh' : 'sm'}">${clean ? '' : '# '}${esc(x.zh || x.en)}</div>`).join('')}
       <div style="height:12px"></div>
     </div>
     <div class="btrow c2 zh">
-      <div class="bt" data-a="prev" data-key="left h">[←] prev<span class="g">上一个</span></div>
-      <div class="bt main" data-a="next" data-key="right space enter">${last ? '[↵] test<span>开始自测</span>' : '[→] next<span>下一个</span>'}</div>
+      <div class="bt" data-a="prev" data-key="left h">[←] ${clean ? '<span>上一个</span>' : 'prev<span class="g">上一个</span>'}</div>
+      <div class="bt main" data-a="next" data-key="right space enter">${last ? `[↵] ${clean ? '<span>开始自测</span>' : 'test<span>开始自测</span>'}` : `[→] ${clean ? '<span>下一个</span>' : 'next<span>下一个</span>'}`}</div>
     </div>
     <div class="bar"><i style="width:${Math.round((i + 1) / words.length * 100)}%"></i></div>
-  `, { quit: () => todayScreen(q), say: () => say(w.r || w.w), prev: () => learnScreen(words, q, Math.max(0, i - 1)), next: () => last ? session(q) : learnScreen(words, q, i + 1) });
+  `, { quit: () => todayScreen(q), say: () => say(w.r || w.w), known: skip, prev: () => learnScreen(q, Math.max(0, i - 1)), next: () => last ? session(q) : learnScreen(q, i + 1) });
 }
 
 // ---------- review session ----------
 function session(queue, drill = false) {
-  const total = queue.length; let done = 0, ok = 0, t0 = 0, rt = 0;
+  let total = queue.length, done = 0, ok = 0, t0 = 0, rt = 0;
   const started = Date.now();
+  // continue today's numbering when a session is reopened (graded cards are already saved)
+  const prev = !drill && S.sess && S.sess.d === today() ? S.sess : { d: today(), done: 0, ok: 0 };
+  const base = prev.done, baseOk = prev.ok;
+  const hist = [];                                   // snapshots for undo
+  const keep = () => { if (!drill) { S.sess = { d: today(), done: base + done, ok: baseOk + ok }; save(); } };
+  const snap = () => {
+    const e = queue[0];
+    hist.push({ key: e.key, card: S.cards[e.key] ? structuredClone(S.cards[e.key]) : null, log: structuredClone(dayLog()),
+      queue: queue.map(x => ({ ...x })), done, ok, total, tricky: e.key in S.marks });
+    if (hist.length > 30) hist.shift();
+  };
+  function undo() {
+    const h = hist.pop(); if (!h) return;
+    if (h.card) S.cards[h.key] = h.card; else delete S.cards[h.key];
+    S.log[today()] = h.log;
+    queue.length = 0; h.queue.forEach(x => queue.push(x));
+    done = h.done; ok = h.ok; total = h.total; keep();
+    toast(T('undo', '已撤销')); front();
+  }
+  function skipKnown() {
+    const e = queue[0]; snap();
+    known(e.key); queue.shift();
+    const nk = nextFresh(new Set(queue.map(x => x.key)));   // keep today's count of new words: bring in the next one
+    if (nk) queue.push({ key: nk, isNew: true, fails: 0 }); else total--;
+    feedback('ok'); toast(T('known · skipped', '已掌握，换下一个'));
+    front();
+  }
 
-  function bar() { const p = Math.round(done / total * 100); return `<div class="bar"><i style="width:${p}%"></i></div>`; }
+  function bar() { const p = Math.round((base + done) / (base + total) * 100); return `<div class="bar"><i style="width:${p}%"></i></div>`; }
+  const count = () => `${pad(base + done + 1, 3)}/${pad(base + total, 3)}`;
 
   function front() {
     if (!queue.length) return summary();
     const e = queue[0], w = item(e.key);
     if (!w) { queue.shift(); return front(); }
     e.dec = Math.random() < 0.12;   // now and then the answer is "decrypted" instead of typed
-    const tag = drill ? `drill${Z('练习')}` : e.isNew ? `<span class="a">new</span>${Z('新词')}` : `review${Z('复习')}`;
+    const tag = drill ? L('drill', '练习') : e.isNew ? `<span class="a">${L('new', '新词')}</span>` : L('review', '复习');
     const meta = w.kind === 'n2' ? `#${pad(w.id, 4)} · n2` : w.kind === 'slang' ? 'slang' : 'mine';
     render(`
-      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] quit${Z('退出')}</span><span>${tag}</span><span>${pad(done + 1, 3)}/${pad(total, 3)}</span></div>
+      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('quit', '退出')}</span><span>${tag}</span><span>${count()}</span></div>
       <div class="stage k" data-a="flip" data-key="space enter" data-fx="load">
-        <div class="g ln">${meta}${e.fails ? ` · <span class="w">again</span>${Z('再来一次')}` : ''}</div>
+        <div class="g ln">${meta}${e.fails ? ` · <span class="w">${L('again', '再来一次')}</span>` : ''}</div>
         <div class="word ln" style="font-size:${fit(w.w)}px">${esc(w.w)}</div>
       </div>
-      <div class="g sm" id="ld" data-label="${e.dec ? 'decrypt' : 'reveal'}">tap to reveal${Z('点击翻面')}</div>
+      <div class="row sm"><span class="g" id="ld" data-label="${e.dec ? 'decrypt' : 'reveal'}">${L('tap to reveal', '点击翻面')}</span><span>${e.isNew && !drill ? `<span class="k cmd" data-a="known" data-key="k">[k] ${L('know it', '已会')}</span>` : ''}${hist.length ? `&nbsp;&nbsp;<span class="k cmd" data-a="undo" data-key="u">[u] ${L('undo', '撤销')}</span>` : ''}</span></div>
       ${bar()}
-    `, { quit: home, flip: back });
+    `, { quit: home, flip: back, known: skipKnown, undo });
     t0 = performance.now();
   }
 
@@ -329,16 +388,16 @@ function session(queue, drill = false) {
     const q = clean(w.w);
     const ex = (w.ex || []).slice(0, 2);
     render(`
-      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] quit${Z('退出')}</span><span>${(rt / 1000).toFixed(1)}s</span><span>${pad(done + 1, 3)}/${pad(total, 3)}</span></div>
+      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('quit', '退出')}</span><span>${(rt / 1000).toFixed(1)}s</span><span>${count()}</span></div>
       <div class="scroll">
         <div class="word mt" style="font-size:${fit(w.w, 34)}px">${esc(w.w)}</div>
         <div class="row"><span class="g read" id="read">${esc(w.r || '')}</span><span><span class="k cmd" data-a="mark" data-key="m" data-sfx="toggle">${markLabel(e.key)}</span>&nbsp;&nbsp;<span class="k cmd" data-a="say" data-key="v">[▶ say]${Z('发音')}</span></span></div>
         <div class="zh w mt" id="mean" style="font-size:18px"></div>
         ${w.note ? `<div class="g zh ln">${esc(w.note)}</div>` : ''}
         ${ex.map(x => `
-          <div class="mt ln"><span class="p">&gt;</span> cat ex.txt${Z('例句')}</div>
+          <div class="mt ln">${CLEAN() ? '<span class="g zh">例句</span>' : `<span class="p">&gt;</span> ${L('cat ex.txt', '例句')}`}</div>
           <div class="ex ln sel-text">${esc(x.ja)}</div>
-          <div class="g ln ${x.zh ? 'zh' : 'sm'}"># ${esc(x.zh || x.en)}</div>`).join('')}
+          <div class="g ln ${x.zh ? 'zh' : 'sm'}">${CLEAN() ? '' : '# '}${esc(x.zh || x.en)}</div>`).join('')}
         ${w.src ? `<div class="mt ln g zh"># src [出处]: ${esc(w.src)}</div>` : ''}
         <div style="height:16px"></div>
       </div>
@@ -360,6 +419,7 @@ function session(queue, drill = false) {
   }
 
   function answer(g) {
+    if (!drill) snap();
     const e = queue.shift();
     const r = drill ? { again: g === 1, ivl: 0 } : grade(e, g, rt);
     if (r.again) {
@@ -367,24 +427,24 @@ function session(queue, drill = false) {
       feedback('bad'); toast('again [稍后再来]');
     } else {
       done++; if (g === 3) ok++;
-      feedback('ok'); toast(drill ? 'ok' : `ok · +${r.ivl}d [${r.ivl} 天后复习]`);
+      feedback('ok'); toast(drill ? 'ok' : CLEAN() ? `${r.ivl} 天后复习` : `ok · +${r.ivl}d [${r.ivl} 天后复习]`);
     }
-    front();
+    keep(); front();
   }
 
   function summary() {
     const m = Math.round((Date.now() - started) / 60000);
     render(`
-      <div class="top"><span>session${Z('本轮')}</span><span>exit 0${Z('结束')}</span></div>
+      <div class="top"><span>${L('session', '本轮')}</span><span>${L('exit 0', '结束')}</span></div>
       <div class="stage">
-        <div class="ln"><span class="p">&gt;</span> summary${Z('总结')}</div>
-        <div class="ln mt">cards&nbsp;&nbsp;<span class="w">${done}</span>${Z('张')}</div>
-        <div class="ln">recall&nbsp;<span class="w">${done ? Math.round(ok / done * 100) : 0}%</span>${Z('记得率')}</div>
+        <div class="ln"><span class="p">&gt;</span> ${L('summary', '总结')}</div>
+        <div class="ln mt">cards&nbsp;&nbsp;<span class="w">${base + done}</span>${Z('张')}</div>
+        <div class="ln">recall&nbsp;<span class="w">${base + done ? Math.round((baseOk + ok) / (base + done) * 100) : 0}%</span>${Z('记得率')}</div>
         <div class="ln">time&nbsp;&nbsp;&nbsp;<span class="w">${m}m</span>${Z('分钟')}</div>
         <div class="ln g mt zh"># 今天的任务完成了</div>
       </div>
-      <div class="btrow c2"><div class="bt" data-a="tri" data-key="t"><span>[t] triage</span><span class="g zh zt">[筛查]</span></div><div class="bt main" data-a="home" data-key="enter space esc"><span>[↵] home</span><span class="g zh zt">[首页]</span></div></div>
-    `, { home, tri: () => { const q = buildTriage(); q.length ? triageScreen(q) : toast('没有待筛查的词'); } });
+      <div class="btrow"><div class="bt main" data-a="home" data-key="enter space esc"><span>[↵] ${L('home', '回首页')}</span></div></div>
+    `, { home });
     feedback('done');
   }
 
@@ -406,7 +466,7 @@ function triageScreen(queue) {
     if (i >= total) return end();
     const w = item(queue[i]);
     render(`
-      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] quit${Z('退出')}</span><span>mode: triage${Z('筛查')}</span>${hist.length ? `<span class="k" data-a="undo" data-key="u z">[u] undo${Z('撤销')}</span>` : '<span></span>'}</div>
+      <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('quit', '退出')}</span><span>${L('mode: triage', '筛查')}</span>${hist.length ? `<span class="k" data-a="undo" data-key="u z">[u] ${L('undo', '撤销')}</span>` : '<span></span>'}</div>
       <div class="mt">${prog()}</div>
       <div class="g sm">${i}/${total} · ok ${okN}<span class="zh zt">[认识]</span> · miss ${missN}<span class="zh zt">[不认识]</span></div>
       <div class="stage" id="sw">
@@ -469,9 +529,9 @@ function triageScreen(queue) {
 
   function end() {
     render(`
-      <div class="top"><span>triage${Z('筛查')}</span><span>exit 0${Z('结束')}</span></div>
+      <div class="top"><span>${L('triage', '筛查')}</span><span>${L('exit 0', '结束')}</span></div>
       <div class="stage">
-        <div class="ln"><span class="p">&gt;</span> triage --summary${Z('筛查总结')}</div>
+        <div class="ln"><span class="p">&gt;</span> ${L('triage --summary', '筛查总结')}</div>
         <div class="ln mt">checked <span class="w">${i}</span>${Z('已筛查')}</div>
         <div class="ln">ok&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="w">${okN}</span> <span class="g zh zt">→ 已排进以后的复习</span></div>
         <div class="ln">miss&nbsp;&nbsp;&nbsp;&nbsp;<span class="w">${missN}</span> <span class="g zh zt">→ 当新词重新学</span></div>
@@ -486,7 +546,7 @@ function triageScreen(queue) {
 // ---------- slang ----------
 function slangScreen() {
   const groups = [[2026, '2026'], [2025, '2025'], [0, 'sns']];
-  let html = `<div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./slang${Z('流行语')}</span><span>${DB.slang.length}</span></div><div class="scroll">`;
+  let html = `<div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span>${L('./slang', '流行语')}</span><span>${DB.slang.length}</span></div><div class="scroll">`;
   const map = {};
   let n = 0;
   for (const [y, label] of groups) {
@@ -503,9 +563,9 @@ function slangScreen() {
           <div class="g zh sm"># src [出处]: ${esc(s.src)}</div>
           <div class="mt" style="display:flex;flex-wrap:wrap;gap:4px 16px">
             <span class="k cmd" data-a="v-${s.id}">[▶ say]${Z('发音')}</span>
-            <span class="k cmd" data-a="l-${s.id}"><span class="p">&gt;</span> grep --live ↗${Z('实时搜索')}</span>
-            ${s.url ? `<span class="k cmd" data-a="u-${s.id}"><span class="p">&gt;</span> open src ↗${Z('看出处')}</span>` : ''}
-            <span class="k cmd" data-a="a-${s.id}">${inDeck ? `<span class="g">[✓] in deck</span>${Z('已加入复习')}` : `[+] deck${Z('加入复习')}`}</span>
+            <span class="k cmd" data-a="l-${s.id}"><span class="p">&gt;</span> ${L('grep --live', '实时搜索')} ↗</span>
+            ${s.url ? `<span class="k cmd" data-a="u-${s.id}"><span class="p">&gt;</span> ${L('open src', '看出处')} ↗</span>` : ''}
+            <span class="k cmd" data-a="a-${s.id}">${inDeck ? `<span class="g">[✓] ${L('in deck', '已加入复习')}</span>` : `[+] ${L('deck', '加入复习')}`}</span>
           </div>
         </div>
       </div>`;
@@ -521,32 +581,100 @@ function slangScreen() {
   render(html, { quit: home, ...map });
 }
 
-// ---------- marked words ----------
-function markLabel(k) { return S.marks[k] ? `<span class="a">[*]</span> tricky${Z('已加入易错词')}` : `[ ] tricky${Z('加入易错词')}`; }
+// ---------- study log: a terminal heatmap of the last 26 weeks ----------
+// one character per day, darker = more cards: · none, ░ 1-19, ▒ 20-49, ▓ 50-99, █ 100+
+function logScreen() {
+  const clean = CLEAN(), d0 = today(), WEEKS = 26;
+  const v = d => { const l = S.log[d]; return l ? l.n + l.r + (l.t || 0) : 0; };
+  const ch = n => n === 0 ? '·' : n < 20 ? '░' : n < 50 ? '▒' : n < 100 ? '▓' : '█';
+  // columns are weeks (oldest left), rows Monday..Sunday; day numbers count from 1970-01-01, a Thursday
+  const dow = d => (d + 3) % 7;                    // 0 = Monday
+  const end = d0 + (6 - dow(d0)), start = end - WEEKS * 7 + 1;
+  const rows = [];
+  for (let r = 0; r < 7; r++) {
+    let line = '';
+    for (let w = 0; w < WEEKS; w++) {
+      const d = start + w * 7 + r, n = v(d);
+      if (d > d0) { line += '<i class="hc"></i>'; continue; }
+      const c = ch(n), cls = d === d0 ? 'hm-t' : n ? 'hm-' + (c === '░' ? 1 : c === '▒' ? 2 : c === '▓' ? 3 : 4) : 'hm-0';
+      line += `<i class="hc ${cls}">${c}</i>`;
+    }
+    rows.push(line);
+  }
+  // month labels above the columns
+  let months = '', lastM = -1;
+  for (let w = 0; w < WEEKS; w++) {
+    const m = new Date((start + w * 7) * 86400e3).getUTCMonth();
+    months += `<i class="hc">${m !== lastM && w < WEEKS - 1 ? `<b>${m + 1}</b>` : ''}</i>`;
+    lastM = m;
+  }
+  // stats
+  const days = Object.keys(S.log).map(Number).filter(d => v(d) > 0).sort((a, b) => a - b);
+  let best = 0, run = 0, prev = null;
+  for (const d of days) { run = prev !== null && d === prev + 1 ? run + 1 : 1; best = Math.max(best, run); prev = d; }
+  const tot = Object.values(S.log).reduce((a, l) => ({ n: a.n + (l.n || 0), r: a.r + (l.r || 0), ok: a.ok + (l.ok || 0) }), { n: 0, r: 0, ok: 0 });
+  const acc = tot.n + tot.r ? Math.round(tot.ok / (tot.n + tot.r) * 100) : 0;
+  const week = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = d0 - i, n = v(d), date = new Date(d * 86400e3), f = Math.min(16, Math.round(n / 8));
+    week.push(`<div class="ln"><span class="g">${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}</span> <span class="${i ? '' : 'a'}">${'▓'.repeat(f)}</span><span class="g">${'░'.repeat(16 - f)}</span> <span class="w">${n}</span></div>`);
+  }
+  const lbl = ['M', ' ', 'W', ' ', 'F', ' ', 'S'];
+  render(`
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span class="${clean ? 'zh' : ''}">${clean ? '学习记录' : './log'}${clean ? '' : Z('学习记录')}</span><span>${days.length}d</span></div>
+    <div class="scroll">
+      ${clean ? '' : `<div class="mt ln"><span class="p">&gt;</span> cat ~/.history --heat</div>`}
+      <div class="hm mt">
+        <div class="hm-r hm-m g"><i class="hl"></i>${months}</div>
+        ${rows.map((r, i) => `<div class="hm-r"><i class="hl g">${lbl[i]}</i>${r}</div>`).join('')}
+      </div>
+      <div class="ln g sm hm-r hm-key">${clean ? '少' : 'less'}&nbsp;<i class="hc hm-0">·</i><i class="hc hm-1">░</i><i class="hc hm-2">▒</i><i class="hc hm-3">▓</i><i class="hc hm-4">█</i>&nbsp;${clean ? '多' : 'more'}</div>
+      <div class="mt2 ln g">// ${L('totals', '累计')}</div>
+      <div class="ln">${L('active', '学习天数')} <span class="w">${days.length}</span>${clean ? ' 天' : 'd'} <span class="g">·</span> ${L('streak', '连续')} <span class="w">${streak()}</span> <span class="g">·</span> ${L('best', '最长')} <span class="w">${best}</span></div>
+      <div class="ln">${L('new', '新词')} <span class="w">${tot.n}</span> <span class="g">·</span> ${L('reviews', '复习')} <span class="w">${tot.r}</span> <span class="g">·</span> ${L('recall', '记得率')} <span class="w">${acc}%</span></div>
+      <div class="mt2 ln g">// ${L('last 7 days', '最近 7 天')}</div>
+      ${week.join('')}
+      <div style="height:20px"></div>
+    </div>
+  `, { quit: home });
+}
+
+// ---------- tricky words: picked automatically from mistakes, plus the ones marked by hand ----------
+function markLabel(k) {
+  const on = isTricky(k), auto = on && !S.marks[k];
+  return on ? `<span class="a">[*]</span> ${L('tricky', auto ? '易错词·自动' : '易错词')}${auto && !CLEAN() ? '<span class="g"> auto</span>' : ''}` : `[ ] ${L('tricky', '加入易错词')}`;
+}
 function toggleMark(k) {
-  if (S.marks[k]) { delete S.marks[k]; toast('removed [已移出易错词]'); }
-  else {
-    S.marks[k] = Date.now();
+  if (!S.trickyOff) S.trickyOff = {};
+  if (isTricky(k)) {
+    delete S.marks[k];
+    if (isAutoTricky(k)) S.trickyOff[k] = 1;          // keep an auto pick off once the user removes it
+    toast(T('removed', '已移出易错词'));
+  } else {
+    S.marks[k] = Date.now(); delete S.trickyOff[k];
     const c = S.cards[k];
     if (c && c.s === 'rev' && c.ivl > 7) { c.ivl = 7; c.due = Math.min(c.due, today() + 7); }
-    toast('tricky [已加入易错词 · 至少每周出现]');
+    toast(T('tricky', '已加入易错词 · 至少每周出现'));
   }
   save();
 }
 function markedScreen() {
-  const list = Object.entries(S.marks).sort((a, b) => b[1] - a[1]).map(([k]) => [k, item(k)]).filter(([, w]) => w);
+  const clean = CLEAN();
+  const list = trickyKeys().map(k => [k, item(k), !S.marks[k], S.cards[k]]).filter(([, w]) => w)
+    .sort((a, b) => (b[3] ? (b[3].miss || 0) + (b[3].lapses || 0) * 2 : 0) - (a[3] ? (a[3].miss || 0) + (a[3].lapses || 0) * 2 : 0));
+  const autoN = list.filter(x => x[2]).length;
   const map = { quit: home };
   if (list.length) map.drill = () => session(list.map(([k]) => ({ key: k, isNew: false, fails: 0 })).sort(() => Math.random() - 0.5), true);
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./tricky${Z('易错词')}</span><span>${list.length}</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span class="${clean ? 'zh' : ''}">${clean ? '易错词' : './tricky'}${clean ? '' : Z('易错词')}</span><span>${list.length}</span></div>
     <div class="scroll">
-      ${list.length ? `<div class="mt ln"><span class="k cmd" data-a="drill" data-key="enter space"><span class="p">&gt;</span> drill --all${Z('全部过一遍 · 不影响复习计划')}</span></div>` : ''}
-      <div class="mt ln"><span class="p">&gt;</span> ls ./tricky</div><div class="rule"></div>
-      ${list.length ? list.map(([k, w]) => `
+      ${list.length ? `<div class="mt ln"><span class="k cmd" data-a="drill" data-key="enter space">${clean ? '<span class="zh">全部过一遍（不影响复习计划）</span>' : `<span class="p">&gt;</span> ${L('drill --all', '全部过一遍 · 不影响复习计划')}`}</span></div>` : ''}
+      <div class="mt ln g${clean ? ' zh' : ''}">${clean ? `自动 ${autoN} · 手动 ${list.length - autoN}` : `<span class="p">&gt;</span> ls ./tricky <span class="g">· auto ${autoN} · hand ${list.length - autoN}</span>`}</div><div class="rule"></div>
+      ${list.length ? list.map(([k, w, auto, c]) => `
         <div class="sl ln">
-          <div class="row"><span><span class="w">${esc(w.w || w.ja)}</span> <span class="g">${esc(w.r || '')}</span></span><span class="k cmd" data-a="u-${k}">[x]${Z('取消')}</span></div>
+          <div class="row"><span><span class="w">${esc(w.w || w.ja)}</span> <span class="g">${esc(w.r || '')}</span></span><span><span class="g sm${clean ? ' zh' : ''}">${auto ? (clean ? `忘过 ${c ? c.miss || 0 : 0} 次` : `auto · ×${c ? c.miss || 0 : 0}`) : (clean ? '手动' : 'hand')}</span>&nbsp;&nbsp;<span class="k cmd" data-a="u-${k}">[x]${clean ? '' : Z('移出')}</span></span></div>
           <div class="g zh">${esc(w.zh || w.note || '')}</div>
-        </div>`).join('') : `<div class="g zh ln"># 还没有易错词。背词时在背面点 [ ] tricky，容易错的词会至少每周出现一次，并集中在这里。</div>`}
+        </div>`).join('') : `<div class="g zh ln"># 还没有易错词。忘过 3 次以上的词会自动进来；背词时在背面点 [ ] tricky 也能手动加入。易错词至少每周出现一次。</div>`}
       <div style="height:20px"></div>
     </div>
   `, { ...map, ...Object.fromEntries(list.map(([k]) => ['u-' + k, () => { toggleMark(k); markedScreen(); }])) });
@@ -557,21 +685,21 @@ function collectScreen(draft = { ja: '', note: '' }) {
   const list = [...S.mine].reverse();
   let armed = null;
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc">[esc] back${Z('返回')}</span><span>./mine${Z('收藏')}</span><span>${S.mine.length}</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc">[esc] ${L('back', '返回')}</span><span>${L('./mine', '收藏')}</span><span>${S.mine.length}</span></div>
     <div class="scroll">
-      <div class="mt"><span class="p">&gt;</span> add${Z('添加句子')}</div>
+      <div class="mt"><span class="p">&gt;</span> ${L('add', '添加句子')}</div>
       <textarea id="ja" rows="3" placeholder="粘贴看到的日语句子" class="mt">${esc(draft.ja)}</textarea>
       <input id="note" type="text" placeholder="备注：意思、出处（可空）" class="zh" style="margin-top:6px;font-size:16px" value="${esc(draft.note)}">
       <div class="btrow c2 mt zh">
         <div class="bt" data-a="paste">[p] 粘贴</div>
         <div class="bt main" data-a="save">[+] 保存并加入复习</div>
       </div>
-      <div class="mt2"><span class="p">&gt;</span> ls ./mine${Z('已收藏')}</div><div class="rule"></div>
+      <div class="mt2"><span class="p">&gt;</span> ${L('ls ./mine', '已收藏')}</div><div class="rule"></div>
       ${list.length ? list.map(m => `
         <div class="sl">
           <div class="w sel-text" style="font-size:16px">${esc(m.ja)}</div>
           ${m.note ? `<div class="g zh"># ${esc(m.note)}</div>` : ''}
-          <div class="row g sm"><span>${new Date(m.t).toLocaleDateString('ja-JP')}${S.cards['m:' + m.id] ? ` · in deck${Z('复习中')}` : ''}</span><span class="k cmd" data-a="d-${m.id}">[x] rm${Z('删除')}</span></div>
+          <div class="row g sm"><span>${new Date(m.t).toLocaleDateString('ja-JP')}${S.cards['m:' + m.id] ? ` · ${L('in deck', '复习中')}` : ''}</span><span class="k cmd" data-a="d-${m.id}">[x] ${L('rm', '删除')}</span></div>
         </div>`).join('') : '<div class="g zh"># 还没有收藏。在 X 上看到好句子，复制后回来粘贴。</div>'}
       <div style="height:20px"></div>
     </div>
@@ -602,9 +730,9 @@ function collectScreen(draft = { ja: '', note: '' }) {
 // ---------- config ----------
 // scroll wheels: swipe sideways, the number under the cursor is selected
 const WHEELS = {
-  newPerDay: { label: `new/day${Z('每日新词')}`, values: range(5, 100, 5) },
-  reviewMax: { label: `review.max${Z('每日复习上限')}`, values: range(20, 400, 10) },
-  triagePerDay: { label: `triage/day${Z('每日筛查')}`, values: range(0, 400, 10) },
+  newPerDay: { get label() { return L('new/day', '每日新词'); }, values: range(5, 100, 5) },
+  reviewMax: { get label() { return L('review.max', '每日复习上限'); }, values: range(20, 400, 10) },
+  triagePerDay: { get label() { return L('triage/day', '每日筛查'); }, values: range(0, 400, 10) },
 };
 function range(a, b, step) { const r = []; for (let v = a; v <= b; v += step) r.push(v); return r; }
 const ITEM = 52;
@@ -635,7 +763,7 @@ function wheels() {
 
 function configScreen() {
   const st = S.settings, c = counts();
-  const label = { sound: `sound${Z('按键音')}`, haptic: `haptic${Z('震动')}` };
+  const label = { sound: L('sound', '按键音'), haptic: L('haptic', '震动') };
   const wheel = k => `
     <div class="ln" style="padding:10px 0 4px">${WHEELS[k].label}</div>
     <div class="wheel ln" data-w="${k}"><div class="wt">${WHEELS[k].values.map(v => `<span class="wv">${v}</span>`).join('')}</div></div>`;
@@ -654,6 +782,9 @@ function configScreen() {
   };
   map.imp = () => document.getElementById('file').click();
   map.sfx = () => soundScreen();
+  map.log = () => logScreen();
+  const ex = examDates(), P = plan();
+  ex.forEach((d, i) => { map['ex' + i] = () => { st.exam = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; save(); configScreen(); }; });
   let armed = false;
   map.reset = () => {
     if (!armed) { armed = true; el('reset').innerHTML = '<span class="inv">[!] 再点一次确认清空</span>'; return; }
@@ -661,28 +792,35 @@ function configScreen() {
     toast('reset [已清空学习记录]'); home();
   };
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./config${Z('设置')}</span><span></span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span>${L('./config', '设置')}</span><span></span></div>
     <div class="scroll">
-      <div class="mt ln g">// daily${Z('每日数量 · 左右滑动选择')}</div>
-      ${wheel('newPerDay')}${wheel('reviewMax')}${wheel('triagePerDay')}
-      <div class="mt2 ln g">// feel${Z('手感')}</div>
+      <div class="mt ln g">// ${L('daily', '每日数量 · 左右滑动选择')}</div>
+      ${wheel('newPerDay')}${wheel('reviewMax')}
+      <div class="mt2 ln g">// ${L('exam', '考试日期 · JLPT 每年 7 月、12 月第一个周日')}</div>
+      ${ex.map((d, i) => { const v = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; return `<div class="row ln" style="padding:4px 0"><span>${v === P.exam ? '<span class="a">&gt;</span>' : '&nbsp;'} N2 ${v}</span><span class="k cmd" data-a="ex${i}">${v === P.exam ? `<span class="a">[*]</span> ${P.days}d` : '[ ]'}</span></div>`; }).join('')}
+      <div class="ln g sm">${P.onTrack ? `ok · ${P.finish} 学完，留 ${P.spare} 天复习` : `每天 ${st.newPerDay} 个来不及，至少需要 ${P.need} 个`}</div>
+      <div class="mt2 ln g">// ${L('style', '界面风格 · 原版保留，可随时切换')}</div>
+      <div class="row ln" style="padding:6px 0"><span>${st.ui === 'clean' ? 'clean · 简洁版' : 'classic · 原版'}</span><span class="k cmd" data-a="ui" data-sfx="toggle">[⇄] ${st.ui === 'clean' ? '换回原版' : '试试简洁版'}</span></div>
+      <div class="mt2 ln g">// ${L('feel', '手感')}</div>
       ${toggle('sound')}${toggle('haptic')}
-      <div class="row ln" style="padding:6px 0"><span>sound.pick${Z('换音效')}</span><span class="k cmd" data-a="sfx">[→] open</span></div>
-      <div class="mt ln g">// stats${Z('统计')}</div>
+      <div class="row ln" style="padding:6px 0"><span>${L('sound.pick', '换音效')}</span><span class="k cmd" data-a="sfx">[→] open</span></div>
+      <div class="mt ln g">// ${L('stats', '统计')}</div>
       <div class="ln">seen&nbsp;&nbsp;&nbsp;<span class="w">${c.seen}</span><span class="g"> / ${DB.n2.length + DB.slang.length + S.mine.length}</span>${Z('已学')}</div>
       <div class="ln">mature <span class="w">${c.mature}</span>${Z('熟练：间隔 ≥ 21 天')}</div>
       <div class="ln">due&nbsp;&nbsp;&nbsp;&nbsp;<span class="w">${c.due}</span>${Z('今天到期')}</div>
+      <div class="ln"><span class="k cmd" data-a="log" data-key="g"><span class="p">&gt;</span> ${L('log --heat', '学习记录 · 热力图')} →</span></div>
       <div class="ln">data&nbsp;&nbsp;&nbsp;<span class="w">${(used / 1024).toFixed(1)}KB</span>${Z('学习记录大小')}</div>
-      <div class="mt ln g">// backup${Z('备份')}</div>
+      ${window.__insets ? `<div class="ln g sm">screen ${__insets.screen} · view ${__insets.view} · safe ${__insets.envTop}/${__insets.envBottom} · ${__insets.standalone ? 'app' : 'web'} · ${__insets.used}</div>` : ''}
+      <div class="mt ln g">// ${L('backup', '备份')}</div>
       <div class="btrow c2 zh ln">
         <div class="bt" data-a="exp">[↓] 导出备份</div>
         <div class="bt" data-a="imp">[↑] 导入备份</div>
       </div>
       <input type="file" id="file" accept="application/json,.json" hidden>
-      <div class="mt ln g">// reset${Z('重置')}</div>
-      <div class="ln"><span class="k cmd" data-a="reset">[!] reset progress${Z('清空学习记录')}</span></div>
+      <div class="mt ln g">// ${L('reset', '重置')}</div>
+      <div class="ln"><span class="k cmd" data-a="reset">[!] ${L('reset progress', '清空学习记录')}</span></div>
       <div class="g zh sm ln"># 清空背过的词、复习安排、筛查结果、标注和每日记录。设置和收藏的句子保留。</div>
-      <div class="mt ln g">// credits${Z('数据与字体来源')}</div>
+      <div class="mt ln g">// ${L('credits', '数据与字体来源')}</div>
       <div class="g sm ln">words: open-anki-jlpt-decks (MIT), from tanos.co.uk by Jonathan Waller (CC BY)</div>
       <div class="g sm ln">examples: Tatoeba (CC BY 2.0 FR)</div>
       <div class="g sm ln">fonts: M PLUS 1 Code, BIZ UDGothic, Noto Sans SC (SIL OFL 1.1)</div>
@@ -744,9 +882,9 @@ const KEY_ICON = {
 function petScreen() {
   const m = mood();
   let pet = null, log = null;
-  const act = (k, fn) => () => { log && log.cmd(k); pet && fn(pet); };
+  const act = (k, fn) => () => { pet && fn(pet); };   // button presses are not echoed: the log is for what matters
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span class="k" data-a="dog" data-key="d" data-sfx="toggle">[d] ./${SPECIES.find(x => x[0] === activeSpecies())[1]}</span><span class="k" data-a="sw" data-key="f" data-sfx="toggle">[f] ai</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span class="k" data-a="dog" data-key="d" data-sfx="toggle">[d] ./${SPECIES.find(x => x[0] === activeSpecies())[1]}</span><span class="k" data-a="sw" data-key="f" data-sfx="toggle">[f] ai</span></div>
     <div class="pet-body">
     <div class="dev skin-base">
       <i class="screw s1"></i><i class="screw s2"></i><i class="screw s3"></i><i class="screw s4"></i>
@@ -763,20 +901,23 @@ function petScreen() {
   `, { quit: home, sw: () => mojiScreen('ai'), dog: () => { const i = SPECIES.findIndex(x => x[0] === activeSpecies()); S.petActive = SPECIES[(i + 1) % SPECIES.length][0]; save(); petScreen(); }, feed: act('feed', p => p.feed()), play: act('play', p => p.play()), stat: act('status', p => p.status()) }, () => {
     log = termLog(document.getElementById('plog'), SPECIES.find(x => x[0] === activeSpecies())[1]);
     const pick = a => a[Math.floor(Math.random() * a.length)];
-    const say = k => { const [ja, zh] = pick(MOJI_LINES[k]); log.say(ja, zh); };
-    const L = dayLog();
-    const spc = SPECIES.find(x => x[0] === activeSpecies());
-    log.sys(`${spc[1]} online · ${L.n + L.r} words today`, `${spc[2]} · 今天学了 ${L.n + L.r} 个词`);
-    setTimeout(() => say(m.id), 600);
+    // it speaks when something happens, not on every touch: the same kind of line waits 15 s
+    const lastSaid = {};
+    const say = k => {
+      const now = Date.now(), quiet = { pet: 15e3, held: 15e3, eat: 0, nofood: 8e3, wake: 15e3 }[k] ?? 15e3;
+      if (lastSaid[k] && now - lastSaid[k] < quiet) return;
+      lastSaid[k] = now;
+      const [ja, zh] = pick(MOJI_LINES[k]); log.say(ja, zh);
+    };
+    setTimeout(() => say(m.id), 500);
     const STAGE_ZH = { puppy: '幼犬', young: '少年期', adult: '成年' };
     const GROW_LINE = { young: ['おおきく なったよ！', '我长大了！'], adult: ['もう いちにんまえ だね', '已经是大狗啦'] };
     const LVNAME = ['', '初次见面', '认识你了', '喜欢你', '好朋友', '形影不离', '最好的朋友', '家人', '心有灵犀', '一辈子', '传说中的搭档'];
     mountPet(document.getElementById('lcd'), { sfx: k => click(k), say, level: lv => { log.sys(`bond up · lv ${lv}`, `亲密度升级：${LVNAME[lv] || ''}`); click('done'); },
-      grow: st => { log.sys(`moji grew up · ${st}`, STAGE_ZH[st]); log.say(...GROW_LINE[st]); } }, { set: 'v2' }).then(api => {
+      grow: st => { log.sys(`grew up · ${st}`, `长大了：${STAGE_ZH[st]}`); log.say(...GROW_LINE[st]); } }, { set: 'v2' }).then(api => {
       pet = api;
-      const got = api.sources().filter(x => x[1] > 0).map(x => `${x[0]} +${x[1]}`);
-      log.sys(got.length ? `bones today: ${got.join(' · ')}` : 'no bones yet today', got.length ? `今天剩 ${api.food()} 根骨头` : '每学 5 个词得 1 根骨头');
-      log.sys(`bond lv ${api.level()} · ${api.bond()} pt · ${api.stage()}`, `${LVNAME[api.level()]} · ${STAGE_ZH[api.stage()]}`);
+      // one useful line on opening: only when there are bones to give
+      if (api.food() > 0) setTimeout(() => log.sys(`${api.food()} bones today · feed with the bone key`, `今天有 ${api.food()} 根骨头，按骨头键喂它`), 1400);
     });
     cleanup = () => { pet && pet.stop(); log.stop(); };
   });
@@ -811,7 +952,7 @@ function termLog(el, who = 'moji') {
 
 function aiScreen() {
   render(`
-    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./k.ai</span><span class="k" data-a="sw" data-key="f" data-sfx="toggle">[f] pet</span></div>
+    <div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span>./k.ai</span><span class="k" data-a="sw" data-key="f" data-sfx="toggle">[f] pet</span></div>
     <div class="ai-wrap"><canvas class="ai-cv" id="ai"></canvas><div class="ai-word" id="word"><div class="w1" id="w1"></div><div class="w2" id="w2"></div></div></div>
     <div class="ai-log" id="log"></div>
   `, { quit: home, sw: () => mojiScreen('pet') }, () => {
@@ -881,10 +1022,10 @@ function soundScreen() {
   const ch = sfxChoice();
   SFX_GROUPS.forEach(g => g[3].forEach(loadSfx));
   const map = { quit: configScreen, reset: () => { localStorage.removeItem('kotoba.sfx'); toast('default [已恢复默认]'); soundScreen(); } };
-  let html = `<div class="top"><span class="k" data-a="quit" data-key="esc q">[q] back${Z('返回')}</span><span>./sound${Z('音效')}</span><span></span></div>
+  let html = `<div class="top"><span class="k" data-a="quit" data-key="esc q">[q] ${L('back', '返回')}</span><span>${L('./sound', '音效')}</span><span></span></div>
     <div class="scroll"><div class="g zh sm ln mt"># 点一下就能试听，同时选中。选好后马上在整个 App 里生效。</div>`;
   for (const [kind, zh, desc, list] of SFX_GROUPS) {
-    html += `<div class="mt ln"><span class="p">&gt;</span> ${kind}${Z(zh)}</div><div class="g zh sm ln"># ${desc}</div>`;
+    html += `<div class="mt ln"><span class="p">&gt;</span> ${L(kind, zh)}</div><div class="g zh sm ln"># ${desc}</div>`;
     for (const name of list) {
       const id = `s-${kind}-${name}`;
       html += `<div class="mi ln${ch[kind] === name ? ' pick' : ''}" data-a="${id}" data-sfx="none"><span>${ch[kind] === name ? '[●]' : '[ ]'}&nbsp;${name}</span><span class="sp"></span><span class="g">${SFX_DEFAULT[kind] === name ? 'default' : ''}</span></div>`;
@@ -902,7 +1043,7 @@ function soundScreen() {
       };
     }
   }
-  html += `<div class="mt2 ln"><span class="k cmd" data-a="reset" data-key="r">[r] reset${Z('恢复默认')}</span></div>
+  html += `<div class="mt2 ln"><span class="k cmd" data-a="reset" data-key="r">[r] ${L('reset', '恢复默认')}</span></div>
     <div class="g sm ln mt">sounds: Interface Sounds by Kenney · CC0</div><div style="height:24px"></div></div>`;
   render(html, map);
 }

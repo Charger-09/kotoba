@@ -85,6 +85,7 @@ export function grade(entry, g, rt) {
   c.rt = rt; c.at = Date.now();
 
   if (g === 1) {
+    c.miss = (c.miss || 0) + 1;          // every forget counts toward auto-tricky
     if (!wasNew) { c.lapses++; c.ease = Math.max(1.3, c.ease - 0.2); }
     entry.fails++;
     c.s = wasNew ? 'new' : 'rev'; c.ivl = 0; c.due = d;
@@ -101,7 +102,7 @@ export function grade(entry, g, rt) {
     c.ivl = Math.max(c.ivl + 1, Math.round(c.ivl * c.ease * bonus));
   }
   if (c.ivl > 4) c.ivl = Math.round(c.ivl * (0.95 + Math.random() * 0.1));
-  c.ivl = Math.min(c.ivl, S.marks[k] ? 7 : 365);   // marked words come back at least weekly
+  c.ivl = Math.min(c.ivl, isTricky(k) ? 7 : 365);   // tricky words come back at least weekly
   c.s = 'rev'; c.due = d + c.ivl; c.reps++; delete c.pri;
   if (wasNew) L.n++; else L.r++;
   if (g === 3) L.ok++;
@@ -146,4 +147,55 @@ export function streak() {
   if (!active(d)) d--;
   while (active(d)) { n++; d--; }
   return n;
+}
+
+// ---------- exam plan ----------
+// JLPT is held on the first Sunday of July and of December.
+export function examDates(from = new Date()) {
+  const out = [];
+  for (let y = from.getFullYear(); out.length < 4; y++) for (const m of [6, 11]) {
+    const d = new Date(y, m, 1); while (d.getDay() !== 0) d.setDate(d.getDate() + 1);
+    if (d > from) out.push(d);
+  }
+  return out.slice(0, 4);
+}
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export function examDate() {
+  const s = S.settings.exam;
+  const d = s ? new Date(s + 'T00:00:00') : null;
+  return d && d > new Date() ? d : examDates()[0];
+}
+// days left by calendar date; the last 30 days are kept for review only
+export function plan() {
+  const ex = examDate(), now = new Date(); now.setHours(0, 0, 0, 0);
+  const days = Math.round((ex - now) / 86400e3);
+  const left = DB.n2.filter(w => { const c = S.cards['n2:' + w.id]; return !c || c.s === 'new'; }).length;
+  const learnDays = Math.max(1, days - 30);
+  const need = Math.ceil(left / learnDays);
+  const per = S.settings.newPerDay;
+  const finish = new Date(now); finish.setDate(finish.getDate() + Math.ceil(left / per));
+  const spare = Math.round((ex - finish) / 86400e3);       // days between finishing and the exam
+  return { exam: ymd(ex), days, left, need, per, finish: ymd(finish), toFinish: Math.ceil(left / per), spare, onTrack: spare >= 30 };
+}
+
+// ---------- tricky words: marked by hand, or picked automatically from mistakes ----------
+// auto: forgotten 3+ times in total, or lapsed 2+ times after being learned. Unmarking an auto word keeps it off.
+export function isAutoTricky(k) { const c = S.cards[k]; return !!c && ((c.miss || 0) >= 3 || (c.lapses || 0) >= 2); }
+export function isTricky(k) { return !!S.marks[k] || (isAutoTricky(k) && !(S.trickyOff || {})[k]); }
+export function trickyKeys() {
+  const keys = new Set(Object.keys(S.marks));
+  for (const k of Object.keys(S.cards)) if (isAutoTricky(k) && !(S.trickyOff || {})[k]) keys.add(k);
+  return [...keys];
+}
+
+// ---------- "I know this already": a new word goes straight to a long interval, without using today's quota ----------
+export function known(key) {
+  const d = today(), ivl = 25 + Math.floor(Math.random() * 15);
+  S.cards[key] = { s: 'rev', due: d + ivl, ivl, ease: 2.6, reps: 1, lapses: 0, known: 1, at: Date.now() };
+  const L = dayLog(); L.k = (L.k || 0) + 1;
+  save();
+}
+// next untouched word in learning order, not already in the given keys
+export function nextFresh(skip) {
+  return DB.order.find(k => !S.cards[k] && !skip.has(k)) || null;
 }
